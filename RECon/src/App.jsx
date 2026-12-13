@@ -36,7 +36,7 @@ export default function App() {
   const [signOutError, setSignOutError] = useState('');
 
   useEffect(() => {
-    document.title = isMobilePortal ? 'RECon Mobile' : 'RECon Website';
+    document.title = isMobilePortal ? 'RECon Portal' : 'RECon Website';
   }, [isMobilePortal]);
 
   useEffect(() => {
