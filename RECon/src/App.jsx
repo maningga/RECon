@@ -1,5 +1,5 @@
 import { cloneElement, useEffect, useState } from 'react';
-import { Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { Navigate, Route, Routes, useMatch, useNavigate } from 'react-router-dom';
 import AdminLogin from './components/AdminLogin';
 import './components/AdminWorkspace.css';
 import DashboardOverview from './components/DashboardOverview';
@@ -8,7 +8,7 @@ import WiFiSessions from './components/WifiSessionLogs';
 import BinManagement from './components/BinManagement';
 import SystemSettings from './components/SystemSettings';
 import { BIN_LOCATION, request, staffWrite } from './api';
-import logo from './assets/RECon-Logo.png';
+import logo from './assets/REConLogo.png';
 
 function GuestPortal() {
   return (
@@ -30,9 +30,14 @@ const ADMIN_ROUTES = {
 
 export default function App() {
   const navigate = useNavigate();
+  const isMobilePortal = Boolean(useMatch('/m/*'));
   const [user, setUser] = useState(undefined);
   const [sessionError, setSessionError] = useState('');
   const [signOutError, setSignOutError] = useState('');
+
+  useEffect(() => {
+    document.title = isMobilePortal ? 'RECon Portal' : 'RECon Website';
+  }, [isMobilePortal]);
 
   useEffect(() => {
     const controller = new AbortController();

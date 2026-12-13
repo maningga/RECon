@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Download, FileText, Pause, Play, Unplug } from 'lucide-react';
 import MobileNav from './MobileNav';
-import logo from '../assets/RECon-Logo.png'; // check the exact filename in src/assets
+import logo from '../assets/REConLogo.png';
 import './MobileSession.css';
 
 // Mock data for now. Replace with real values from your teammates' API later.
