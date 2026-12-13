@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { BIN_CODE, BIN_LOCATION, formatDate, staffWrite } from '../api';
+import { useApiList } from '../hooks';
+import { LoadStatus } from './Records';
 import './BinManagement.css';
 
 /* ===== Icons ===== */
@@ -107,45 +110,6 @@ const STATUS_STYLES = {
   offline:  { dot: '#77786C', label: 'OFFLINE',  color: '#46483D' },
 };
 
-const BINS = [
-  {
-    id: 'RC-9921-X',
-    name: 'Student Lounge',
-    status: 'ready',
-    fillPercent: 24,
-    cumulative: '1.2 Tons',
-    lastEmptied: '2h ago',
-    image: 'https://placehold.co/128x128',
-  },
-  {
-    id: 'RC-9922-X',
-    name: 'Main Canteen',
-    status: 'full',
-    fillPercent: 97,
-    cumulative: '3.8 Tons',
-    lastEmptied: '8h ago',
-    image: 'https://placehold.co/128x128',
-  },
-  {
-    id: 'RC-9923-X',
-    name: 'Library Entrance',
-    status: 'ready',
-    fillPercent: 51,
-    cumulative: '0.9 Tons',
-    lastEmptied: '4h ago',
-    image: 'https://placehold.co/128x128',
-  },
-  {
-    id: 'RC-9924-X',
-    name: 'Gymnasium',
-    status: 'offline',
-    fillPercent: 0,
-    cumulative: '2.1 Tons',
-    lastEmptied: '1d ago',
-    image: 'https://placehold.co/128x128',
-  },
-];
-
 function getInitials(name) {
   return name.split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase();
 }
@@ -158,26 +122,37 @@ export default function BinManagement({
   onSignOut,
   onNavigate,
 }) {
-  const [activeNav, setActiveNav] = useState('bins');
-  const [search, setSearch] = useState('');
-  const [activeFilter, setActiveFilter] = useState('all');
+  const data = useApiList('bins/');
+  const bin = data.rows?.find((item) => item.bin_code === BIN_CODE);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
 
-  function handleNavClick(id) {
-    setActiveNav(id);
-    onNavigate?.(id);
+  async function update(fields, confirmation) {
+    setSaving(true);
+    setMessage('');
+    setError('');
+    try {
+      await staffWrite(`bins/${bin.id}/`, 'PATCH', fields);
+      setMessage(confirmation);
+      data.refresh();
+    } catch (problem) {
+      setError(problem.message);
+    } finally {
+      setSaving(false);
+    }
   }
 
-  const filteredBins = BINS.filter((bin) => {
-    const matchesSearch =
-      bin.id.toLowerCase().includes(search.toLowerCase()) ||
-      bin.name.toLowerCase().includes(search.toLowerCase());
-    const matchesFilter =
-      activeFilter === 'all' || (activeFilter === 'full' && bin.status === 'full');
-    return matchesSearch && matchesFilter;
-  });
+  function markEmptied() {
+    if (window.confirm('Has the bin physically been emptied?')) {
+      update({ status: 'READY', fill_level: 0, last_emptied_at: new Date().toISOString() }, 'Bin marked empty.');
+    }
+  }
 
+  const tone = bin ? STATUS_STYLES[bin.status.toLowerCase()] : null;
+  const fillLevel = bin ? Number(bin.fill_level) : 0;
   return (
-    <div className="dashboard">
+    <div className="dashboard recon-admin-page">
       {/* ===== Sidebar ===== */}
       <aside className="sidebar">
         <div className="sidebar__top">
@@ -191,7 +166,7 @@ export default function BinManagement({
             )}
             <div className="sidebar__brand-text">
               <p className="sidebar__title">RECon Admin</p>
-              <p className="sidebar__subtitle">Smart Bin Network</p>
+              <p className="sidebar__subtitle">Smart Bin</p>
             </div>
           </div>
         </div>
@@ -201,9 +176,9 @@ export default function BinManagement({
             <button
               key={item.id}
               type="button"
-              className={`sidebar__nav-item ${activeNav === item.id ? 'sidebar__nav-item--active' : ''}`}
-              onClick={() => handleNavClick(item.id)}
-              aria-current={activeNav === item.id ? 'page' : undefined}
+              className={`sidebar__nav-item ${item.id === 'bins' ? 'sidebar__nav-item--active' : ''}`}
+              onClick={() => onNavigate(item.id)}
+              aria-current={item.id === 'bins' ? 'page' : undefined}
             >
               <Icon name={item.icon} size={18} />
               <span>{item.label}</span>
@@ -235,116 +210,67 @@ export default function BinManagement({
         <header className="topbar">
           <h1 className="topbar__title">Bin Management</h1>
           <div className="topbar__actions">
-            <div className="search">
-              <Icon name="search" size={16} className="search__icon" />
-              <input
-                type="search"
-                className="search__input"
-                placeholder="Search bin ID or location..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                aria-label="Search bins"
-              />
-            </div>
-            <button type="button" className="icon-button" aria-label="Notifications">
-              <Icon name="bell" size={18} />
-            </button>
-            <button type="button" className="icon-button" aria-label="Account">
-              <Icon name="user" size={18} />
-            </button>
+            <button type="button" className="button-secondary" onClick={data.refresh} disabled={data.loading}>Refresh</button>
           </div>
         </header>
 
         <main className="content">
-          {/* ===== Toolbar ===== */}
-          <div className="bin-toolbar">
-            <div className="bin-filters">
-              <button
-                type="button"
-                className={`filter-chip ${activeFilter === 'all' ? 'filter-chip--active' : ''}`}
-                onClick={() => setActiveFilter('all')}
-              >
-                All Bins
-              </button>
-              <button
-                type="button"
-                className={`filter-chip ${activeFilter === 'full' ? 'filter-chip--active' : ''}`}
-                onClick={() => setActiveFilter('full')}
-              >
-                Full Only
-              </button>
-            </div>
-            <button type="button" className="deploy-button">
-              <Icon name="plus" size={14} viewBox="0 0 16 16" />
-              Deploy New Bin
-            </button>
-          </div>
-
-          {/* ===== Bin Cards ===== */}
-          <div className="bin-list">
-            {filteredBins.map((bin) => {
-              const tone = STATUS_STYLES[bin.status];
-              return (
-                <div className="bin-card" key={bin.id}>
-                  {/* Image */}
-                  <div className="bin-card__image-wrap">
-                    <img src={bin.image} alt="" className="bin-card__image" />
-                    <div className="bin-card__image-overlay" aria-hidden="true" />
-                    <span className="bin-card__status-badge">
-                      <span className="bin-card__status-dot" style={{ background: tone.dot }} />
-                      <span style={{ color: tone.color }}>{tone.label}</span>
-                    </span>
-                  </div>
-
-                  {/* Body */}
-                  <div className="bin-card__body">
-                    <div className="bin-card__header">
-                      <div>
-                        <p className="bin-card__id">ID: {bin.id}</p>
-                        <h2 className="bin-card__name">{bin.name}</h2>
-                      </div>
-                      <button type="button" className="row-action" aria-label={`More actions for ${bin.id}`}>
-                        <Icon name="more" size={18} />
-                      </button>
+          <LoadStatus loading={data.loading} error={data.error}
+            empty={data.rows && !bin ? `Configured bin ${BIN_CODE} was not found in Django.` : ''} />
+          {bin && (
+            <section className="bin-list">
+              <article className="bin-card">
+                <div className="bin-card__image-wrap recon-bin-illustration">
+                  <Icon name="bin" size={50} />
+                  <span className="bin-card__status-badge">
+                    <span className="bin-card__status-dot" style={{ background: tone.dot }} />
+                    <span style={{ color: tone.color }}>{tone.label}</span>
+                  </span>
+                </div>
+                <div className="bin-card__body">
+                  <header className="bin-card__header">
+                    <div>
+                      <p className="bin-card__id">ID: {bin.bin_code}</p>
+                      <h2 className="bin-card__name">{BIN_LOCATION}</h2>
                     </div>
-
-                    <div className="bin-card__stats">
-                      {/* Fill level */}
-                      <div className="bin-stat">
-                        <p className="bin-stat__label">Fill Level</p>
-                        <div className="bin-stat__fill-row">
-                          <span className="bin-stat__fill-value">{bin.fillPercent}%</span>
-                          <div className="bin-stat__track">
-                            <div
-                              className="bin-stat__fill"
-                              style={{ width: `${bin.fillPercent}%` }}
-                            />
-                          </div>
+                  </header>
+                  <div className="bin-card__stats">
+                    <div className="bin-stat">
+                      <p className="bin-stat__label">Recorded Fill Level</p>
+                      <div className="bin-stat__fill-row">
+                        <span className="bin-stat__fill-value">{fillLevel}%</span>
+                        <div className="bin-stat__track" aria-hidden>
+                          <div className="bin-stat__fill" style={{ width: `${Math.min(100, Math.max(0, fillLevel))}%` }} />
                         </div>
                       </div>
-
-                      {/* Cumulative */}
-                      <div className="bin-stat">
-                        <p className="bin-stat__label">Cumulative</p>
-                        <p className="bin-stat__cumulative">{bin.cumulative}</p>
-                      </div>
                     </div>
-
-                    <div className="bin-card__footer">
-                      <div className="bin-card__last-emptied">
-                        <Icon name="clock" size={14} />
-                        <span>Last emptied: {bin.lastEmptied}</span>
-                      </div>
-                      <button type="button" className="bin-card__details-link">
-                        Details
-                        <Icon name="chevronRight" size={10} viewBox="0 0 12 12" />
-                      </button>
+                    <div className="bin-stat">
+                      <p className="bin-stat__label">Total Recorded Paper</p>
+                      <p className="bin-stat__cumulative">{bin.cumulative_waste_grams} g</p>
                     </div>
                   </div>
+                  <footer className="bin-card__footer">
+                    <div className="bin-card__last-emptied">
+                      <Icon name="clock" size={14} />
+                      <span>Last emptied: {formatDate(bin.last_emptied_at)}</span>
+                    </div>
+                    <button type="button" className="bin-card__details-link" disabled={saving} onClick={markEmptied}>
+                      Mark emptied <Icon name="chevronRight" size={10} viewBox="0 0 12 12" />
+                    </button>
+                  </footer>
+                  {bin.location_name !== BIN_LOCATION && (
+                    <div className="recon-form-controls">
+                      <p>Saved location: {bin.location_name}</p>
+                      <button type="button" className="button-secondary" disabled={saving}
+                        onClick={() => update({ location_name: BIN_LOCATION }, 'Deployment location saved.')}>Save ICT building location</button>
+                    </div>
+                  )}
+                  {message && <p className="recon-notice" role="status">{message}</p>}
+                  {error && <p className="recon-notice" role="alert">{error}</p>}
                 </div>
-              );
-            })}
-          </div>
+              </article>
+            </section>
+          )}
         </main>
       </div>
     </div>

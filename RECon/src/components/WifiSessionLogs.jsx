@@ -1,5 +1,8 @@
-import { useState } from 'react';
-import './WiFiSessionLogs.css';
+import { Fragment, useState } from 'react';
+import { BIN_CODE, exportCsv, formatDate } from '../api';
+import { useApiList } from '../hooks';
+import { LoadStatus, Pagination } from './Records';
+import './WifiSessionLogs.css';
 
 /* ===== Icons ===== */
 const ICON_PATHS = {
@@ -113,33 +116,10 @@ const NAV_ITEMS = [
   { id: 'settings', label: 'Settings', icon: 'gear' },
 ];
 
-const STAT_CARDS = [
-  {
-    id: 'active-sessions',
-    label: 'ACTIVE SESSIONS',
-    value: '142',
-    sub: '12% from last hour',
-    subIcon: 'trendUp',
-  },
-  {
-    id: 'avg-duration',
-    label: 'AVG. DURATION',
-    value: '48m',
-    sub: 'Sustained connectivity',
-    subIcon: 'clock',
-  },
-  {
-    id: 'bandwidth',
-    label: 'BANDWIDTH USAGE',
-    value: '1.2 TB',
-    sub: 'Daily cycle',
-    subIcon: null,
-  },
-];
-
 const STATUS_STYLES = {
   active:  { bg: '#DAE8BF', dotColor: '#414822', color: '#151F06', label: 'ACTIVE' },
   paused:  { bg: '#F5E0BC', dotColor: '#504328', color: '#241A04', label: 'PAUSED' },
+  completed: { bg: '#DAE8BF', dotColor: '#576343', color: '#354024', label: 'COMPLETED' },
   expired: { bg: '#EFE0CD', dotColor: '#77786C', color: '#46483D', label: 'EXPIRED' },
 };
 
@@ -149,53 +129,17 @@ const REMAINING_COLOR = {
   expired: 'rgba(70, 72, 61, 0.50)',
 };
 
-const WIFI_SESSIONS = [
-  {
-    sessionId: '#WFX-90210',
-    depositId: '#DEP-8842',
-    mac: '48:51:B7:9F:32:01',
-    allocated: '60 min',
-    remaining: '42 min',
-    status: 'active',
-    startTime: '14:22:10',
-    endTime: null,
-  },
-  {
-    sessionId: '#WFX-90198',
-    depositId: '#DEP-8839',
-    mac: 'BC:67:84:11:00:A2',
-    allocated: '30 min',
-    remaining: '12 min',
-    status: 'paused',
-    startTime: '13:05:44',
-    endTime: null,
-  },
-  {
-    sessionId: '#WFX-90185',
-    depositId: '#DEP-8831',
-    mac: 'E0:D5:5E:24:99:65',
-    allocated: '120 min',
-    remaining: '0 min',
-    status: 'expired',
-    startTime: '11:00:12',
-    endTime: '13:00:12',
-  },
-  {
-    sessionId: '#WFX-90172',
-    depositId: '#DEP-8820',
-    mac: '11:22:33:44:55:66',
-    allocated: '60 min',
-    remaining: '58 min',
-    status: 'active',
-    startTime: '14:38:55',
-    endTime: null,
-  },
+const STATUS_OPTIONS = [
+  ['', 'All Statuses'], ['ACTIVE', 'Active'], ['PAUSED', 'Paused'],
+  ['EXPIRED', 'Expired'], ['COMPLETED', 'Completed'],
 ];
+const TIME_OPTIONS = [['', 'All Dates'], ['1', 'Last 24 Hours'], ['7', 'Last 7 Days'], ['30', 'Last 30 Days']];
+const PAGE_SIZE = 5;
 
-const STATUS_OPTIONS = ['All Statuses', 'Active', 'Paused', 'Expired'];
-const TIME_OPTIONS = ['Last 24 Hours', 'Last 7 Days', 'Last 30 Days'];
-const TOTAL_RESULTS = 248;
-const PAGE_SIZE = 4;
+function deviceLabel(session) {
+  return session.mac_address && session.mac_address !== '00:00:00:00:00:00'
+    ? session.mac_address : 'Unassigned';
+}
 
 function getInitials(name) {
   return name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase();
@@ -209,27 +153,44 @@ export default function WiFiSessions({
   onSignOut,
   onNavigate,
 }) {
-  const [activeNav, setActiveNav] = useState('wifi');
+  const data = useApiList('wifi-sessions/');
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All Statuses');
-  const [timeFilter, setTimeFilter] = useState('Last 24 Hours');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [timeFilter, setTimeFilter] = useState('');
+  const [snapshotTime, setSnapshotTime] = useState(Date.now);
   const [currentPage, setCurrentPage] = useState(1);
+  const [openId, setOpenId] = useState(null);
 
-  function handleNavClick(id) {
-    setActiveNav(id);
-    onNavigate?.(id);
+  const sessions = (data.rows ?? []).filter((session) => session.bin_code === BIN_CODE);
+  const query = search.trim().toLowerCase();
+  const cutoff = timeFilter ? snapshotTime - Number(timeFilter) * 86400000 : 0;
+  const filtered = sessions.filter((session) =>
+    (!statusFilter || session.status === statusFilter)
+    && (!query || [session.session_code, session.deposit_code, deviceLabel(session)]
+      .some((value) => (value ?? '').toLowerCase().includes(query)))
+    && Date.parse(session.created_at) >= cutoff);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const page = Math.min(currentPage, totalPages);
+  const visible = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const stats = [
+    { id: 'active', label: 'ACTIVE RECORDS', value: sessions.filter((row) => row.status === 'ACTIVE').length, subIcon: 'wifi', sub: 'Currently marked active' },
+    { id: 'paused', label: 'PAUSED RECORDS', value: sessions.filter((row) => row.status === 'PAUSED').length, subIcon: 'clock', sub: 'Time remaining is saved' },
+    { id: 'recorded', label: 'TOTAL SESSIONS', value: sessions.length, subIcon: 'document', sub: 'Recorded for this bin' },
+  ];
+
+  function refresh() {
+    setSnapshotTime(Date.now());
+    data.refresh();
   }
 
   function handleExport() {
-    console.log('Exporting WiFi sessions to CSV...');
+    exportCsv('recon-sessions.csv', ['Session ID', 'Deposit ID', 'Device MAC', 'Allocated (min)', 'Remaining (sec)', 'Status', 'Start', 'End'],
+      filtered.map((row) => [row.session_code, row.deposit_code, deviceLabel(row), row.minutes_allocated,
+        row.time_remaining_sec, row.status, row.session_start, row.session_end]));
   }
 
-  const totalPages = Math.ceil(TOTAL_RESULTS / PAGE_SIZE);
-  const startEntry = (currentPage - 1) * PAGE_SIZE + 1;
-  const endEntry = Math.min(currentPage * PAGE_SIZE, TOTAL_RESULTS);
-
   return (
-    <div className="dashboard">
+    <div className="dashboard recon-admin-page">
       {/* ===== Sidebar ===== */}
       <aside className="sidebar">
         <div className="sidebar__top">
@@ -243,7 +204,7 @@ export default function WiFiSessions({
             )}
             <div className="sidebar__brand-text">
               <p className="sidebar__title">RECon Admin</p>
-              <p className="sidebar__subtitle">Smart Bin Network</p>
+              <p className="sidebar__subtitle">Smart Bin</p>
             </div>
           </div>
         </div>
@@ -253,9 +214,9 @@ export default function WiFiSessions({
             <button
               key={item.id}
               type="button"
-              className={`sidebar__nav-item ${activeNav === item.id ? 'sidebar__nav-item--active' : ''}`}
-              onClick={() => handleNavClick(item.id)}
-              aria-current={activeNav === item.id ? 'page' : undefined}
+              className={`sidebar__nav-item ${item.id === 'wifi' ? 'sidebar__nav-item--active' : ''}`}
+              onClick={() => onNavigate(item.id)}
+              aria-current={item.id === 'wifi' ? 'page' : undefined}
             >
               <Icon name={item.icon} size={18} />
               <span>{item.label}</span>
@@ -294,17 +255,11 @@ export default function WiFiSessions({
                 className="search__input"
                 placeholder="Search sessions..."
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => { setSearch(e.target.value); setCurrentPage(1); }}
                 aria-label="Search sessions"
               />
             </div>
-            <button type="button" className="icon-button icon-button--dot" aria-label="Notifications">
-              <Icon name="bell" size={18} />
-              <span className="icon-button__badge" aria-hidden="true" />
-            </button>
-            <button type="button" className="icon-button" aria-label="Account">
-              <Icon name="user" size={18} />
-            </button>
+            <button type="button" className="button-secondary" onClick={refresh} disabled={data.loading}>Refresh</button>
           </div>
         </header>
 
@@ -313,10 +268,10 @@ export default function WiFiSessions({
           {/* ===== Stat Cards + Filters row ===== */}
           <div className="wifi-toolbar">
             <div className="wifi-stats">
-              {STAT_CARDS.map((card) => (
+              {stats.map((card) => (
                 <div className="wifi-stat-card" key={card.id}>
                   <p className="wifi-stat-card__label">{card.label}</p>
-                  <p className="wifi-stat-card__value">{card.value}</p>
+                  <p className="wifi-stat-card__value">{data.rows ? card.value : '—'}</p>
                   <p className="wifi-stat-card__sub">
                     {card.subIcon && <Icon name={card.subIcon} size={12} className="wifi-stat-card__sub-icon" />}
                     {card.sub}
@@ -331,11 +286,11 @@ export default function WiFiSessions({
                 <select
                   className="filter__select filter__select--warm"
                   value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
+                  onChange={(e) => { setStatusFilter(e.target.value); setCurrentPage(1); }}
                   aria-label="Filter by status"
                 >
-                  {STATUS_OPTIONS.map((opt) => (
-                    <option key={opt}>{opt}</option>
+                  {STATUS_OPTIONS.map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
                   ))}
                 </select>
                 <Icon name="chevronDown" size={12} className="filter__select-icon" />
@@ -346,17 +301,17 @@ export default function WiFiSessions({
                 <select
                   className="filter__select filter__select--warm"
                   value={timeFilter}
-                  onChange={(e) => setTimeFilter(e.target.value)}
+                  onChange={(e) => { setTimeFilter(e.target.value); setCurrentPage(1); }}
                   aria-label="Filter by time range"
                 >
-                  {TIME_OPTIONS.map((opt) => (
-                    <option key={opt}>{opt}</option>
+                  {TIME_OPTIONS.map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
                   ))}
                 </select>
                 <Icon name="chevronDown" size={12} className="filter__select-icon" />
               </div>
 
-              <button type="button" className="export-button export-button--dark" onClick={handleExport}>
+              <button type="button" className="export-button export-button--dark" onClick={handleExport} disabled={!filtered.length}>
                 <Icon name="download" size={16} />
                 Export CSV
               </button>
@@ -364,7 +319,8 @@ export default function WiFiSessions({
           </div>
 
           {/* ===== Table ===== */}
-          <section className="logs-card logs-card--warm" aria-label="WiFi session entries">
+          <LoadStatus loading={data.loading} error={data.error} />
+          {data.rows && <section className="logs-card logs-card--warm" aria-label="WiFi session entries">
             <div className="logs-table-wrap">
               <table className="logs-table logs-table--warm">
                 <thead>
@@ -380,19 +336,21 @@ export default function WiFiSessions({
                   </tr>
                 </thead>
                 <tbody>
-                  {WIFI_SESSIONS.map((session) => {
-                    const tone = STATUS_STYLES[session.status];
+                  {!visible.length && <tr><td colSpan={8}>No matching sessions.</td></tr>}
+                  {visible.map((session) => {
+                    const status = session.status.toLowerCase();
+                    const tone = STATUS_STYLES[status];
                     return (
-                      <tr key={session.sessionId}>
-                        <td className="logs-table__mono">{session.sessionId}</td>
-                        <td className="logs-table__mono logs-table__deposit-id">{session.depositId}</td>
-                        <td className="logs-table__mono">{session.mac}</td>
-                        <td>{session.allocated}</td>
+                      <Fragment key={session.id}><tr>
+                        <td className="logs-table__mono">{session.session_code}</td>
+                        <td className="logs-table__mono logs-table__deposit-id">{session.deposit_code}</td>
+                        <td className="logs-table__mono">{deviceLabel(session)}</td>
+                        <td>{session.minutes_allocated} min</td>
                         <td
                           className="logs-table__remaining"
-                          style={{ color: REMAINING_COLOR[session.status] }}
+                          style={{ color: REMAINING_COLOR[status] }}
                         >
-                          {session.remaining}
+                          {session.time_remaining_sec} sec
                         </td>
                         <td>
                           <span className="badge" style={{ background: tone.bg, color: tone.color }}>
@@ -401,64 +359,34 @@ export default function WiFiSessions({
                           </span>
                         </td>
                         <td className="logs-table__time-col">
-                          <span className="logs-table__time">{session.startTime}</span>
+                          <span className="logs-table__time">{formatDate(session.session_start)}</span>
                           <span className="logs-table__time-sep" aria-hidden="true">—</span>
                           <span className="logs-table__time logs-table__time--end">
-                            {session.endTime ?? '--:--:--'}
+                            {formatDate(session.session_end)}
                           </span>
                         </td>
                         <td className="logs-table__center">
                           <button
                             type="button"
                             className="row-action"
-                            aria-label={`More actions for ${session.sessionId}`}
+                            aria-label={`View details for ${session.session_code}`} aria-expanded={openId === session.id}
+                            onClick={() => setOpenId(openId === session.id ? null : session.id)}
                           >
                             <Icon name="more" size={18} />
                           </button>
                         </td>
                       </tr>
+                      {openId === session.id && <tr className="recon-row-details"><td colSpan={8}>
+                        Created {formatDate(session.created_at)} · Deposit {session.deposit_code} · Device {deviceLabel(session)}
+                      </td></tr>}</Fragment>
                     );
                   })}
                 </tbody>
               </table>
             </div>
 
-            <div className="logs-card__footer">
-              <p className="logs-card__count">
-                Showing {startEntry} – {endEntry} of {TOTAL_RESULTS.toLocaleString()} results
-              </p>
-              <div className="pagination">
-                <button
-                  type="button"
-                  className="pagination__arrow"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
-                  aria-label="Previous page"
-                >
-                  <Icon name="chevronLeft" size={12} viewBox="0 0 12 12" />
-                </button>
-                {[1, 2, 3].map((page) => (
-                  <button
-                    key={page}
-                    type="button"
-                    className={`pagination__page ${currentPage === page ? 'pagination__page--active pagination__page--warm' : ''}`}
-                    onClick={() => setCurrentPage(page)}
-                  >
-                    {page}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className="pagination__arrow"
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={currentPage === totalPages}
-                  aria-label="Next page"
-                >
-                  <Icon name="chevronRight" size={12} viewBox="0 0 12 12" />
-                </button>
-              </div>
-            </div>
-          </section>
+            <Pagination page={page} pages={totalPages} count={filtered.length} pageSize={PAGE_SIZE} setPage={setCurrentPage} />
+          </section>}
         </main>
       </div>
     </div>

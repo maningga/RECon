@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import './DashboardOverview.css';
-import logo from '../assets/RECon-Logo.png';
+import { BIN_CODE, BIN_LOCATION, formatDate } from '../api';
+import { useApiList } from '../hooks';
+import { LoadStatus } from './Records';
 
 /* ===== Icons ===== */
 const ICON_PATHS = {
@@ -108,42 +110,10 @@ const NAV_ITEMS = [
   { id: 'settings', label: 'Settings', icon: 'gear' },
 ];
 
-const BIN_FILL = { percent: 68, used: 120, total: 180, comparison: '+12% vs avg' };
-
-const STAT_CARDS = [
-  {
-    id: 'active-sessions',
-    icon: 'leaf', iconBg: '#DAE8BF', iconColor: '#5D6948',
-    label: 'Active Sessions', value: '142', valueColor: '#221A0F',
-    sub: 'Across 8 bin clusters', subColor: 'rgba(93, 105, 72, 0.8)',
-  },
-  {
-    id: 'sessions-granted',
-    icon: 'document', iconBg: '#FAECD8', iconColor: '#414822',
-    label: 'Sessions Granted', value: '856', valueColor: '#221A0F',
-    sub: 'Cumulative today', subColor: '#46483D',
-  },
-  {
-    id: 'rejected-deposits',
-    icon: 'alert', iconBg: '#FFDAD6', iconColor: '#BA1A1A',
-    label: 'Rejected Deposits', value: '24', valueColor: '#BA1A1A',
-    link: 'Review errors',
-  },
-];
-
 const TONE_STYLES = {
   positive: { iconBg: '#DAE8BF', iconColor: '#5D6948', badgeBg: '#DAE8BF', badgeColor: '#151F06' },
   negative: { iconBg: '#FFDAD6', iconColor: '#BA1A1A', badgeBg: '#FFDAD6', badgeColor: '#93000A' },
 };
-
-const ACTIVITY_LOG = [
-  { time: '12:43:10 PM', icon: 'wifi', tone: 'positive', title: 'WiFi Access Granted', detail: 'User ID #9921 connected via Cluster A', status: 'Success' },
-  { time: '12:41:05 PM', icon: 'alert', tone: 'negative', title: 'Rejected Deposit', detail: '45g wet cardboard detected. Not eligible for credit.', status: 'Rejected' },
-  { time: '12:38:22 PM', icon: 'alert', tone: 'negative', title: 'Rejected Deposit', detail: 'Non-paper material detected in bin sensor.', status: 'Rejected' },
-  { time: '12:35:45 PM', icon: 'wrench', tone: 'positive', title: 'System Maintenance', detail: 'Bin Unit B7 sensor recalibration complete.', status: 'Routine' },
-  { time: '12:32:11 PM', icon: 'alert', tone: 'negative', title: 'Rejected Deposit', detail: '18g shredded paper detected. Below minimum weight.', status: 'Rejected' },
-  { time: '12:28:50 PM', icon: 'wifi', tone: 'positive', title: 'WiFi Access Granted', detail: 'User ID #9844 connected via Cluster B', status: 'Success' },
-];
 
 function getInitials(name) {
   return name.split(' ').map((part) => part[0]).slice(0, 2).join('').toUpperCase();
@@ -152,20 +122,56 @@ function getInitials(name) {
 export default function DashboardOverview({
   adminName = 'Admin User',
   adminRole = 'ADMIN',
-  logoSrc = logo,
+  logoSrc,
   avatarSrc,
   onSignOut,
   onNavigate,
 }) {
-  const [activeNav, setActiveNav] = useState('dashboard');
+  const bins = useApiList('bins/');
+  const deposits = useApiList('deposits/');
+  const sessions = useApiList('wifi-sessions/');
   const [search, setSearch] = useState('');
-  const [now, setNow] = useState(new Date());
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const bin = bins.rows?.find((record) => record.bin_code === BIN_CODE);
+  const records = deposits.rows?.filter((record) => record.bin_code === BIN_CODE);
+  const wifiRecords = sessions.rows?.filter((record) => record.bin_code === BIN_CODE);
+  const busy = bins.loading || deposits.loading || sessions.loading;
+  const error = bins.error || deposits.error || sessions.error;
+  const query = search.trim().toLowerCase();
+  const activity = (records ?? [])
+    .filter((entry) => [entry.deposit_code, entry.status, entry.weight_grams]
+      .some((value) => String(value).toLowerCase().includes(query)))
+    .slice(0, 6)
+    .map((entry) => {
+      const accepted = entry.status === 'VALID';
+      return {
+        id: entry.id, time: formatDate(entry.created_at),
+        icon: accepted ? 'document' : 'alert', tone: accepted ? 'positive' : 'negative',
+        title: accepted ? 'Accepted Deposit' : 'Rejected Deposit',
+        detail: `${entry.deposit_code} · ${entry.weight_grams} g · ${entry.minutes_earned} minutes`,
+        status: entry.status.replaceAll('_', ' '),
+      };
+    });
+  const stats = [
+    {
+      id: 'active-sessions', icon: 'leaf', iconBg: '#DAE8BF', iconColor: '#5D6948',
+      label: 'Active Session Records', value: wifiRecords?.filter((row) => row.status === 'ACTIVE').length ?? '—',
+      valueColor: '#221A0F', link: 'View sessions', target: 'wifi',
+    },
+    {
+      id: 'sessions-granted', icon: 'document', iconBg: '#FAECD8', iconColor: '#414822',
+      label: 'Sessions Recorded', value: wifiRecords?.length ?? '—', valueColor: '#221A0F',
+    },
+    {
+      id: 'rejected-deposits', icon: 'alert', iconBg: '#FFDAD6', iconColor: '#BA1A1A',
+      label: 'Rejected Deposits', value: records?.filter((row) => row.status !== 'VALID').length ?? '—',
+      valueColor: '#BA1A1A', link: 'View deposit logs', target: 'logs',
+    },
+  ];
 
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(id);
-  }, []);
+  function refresh() {
+    bins.refresh(); deposits.refresh(); sessions.refresh();
+  }
 
   // Close the mobile drawer automatically if the viewport grows back to desktop size
   useEffect(() => {
@@ -176,12 +182,9 @@ export default function DashboardOverview({
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  const lastUpdated = now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
-
   function handleNavClick(id) {
-    setActiveNav(id);
-    onNavigate?.(id);
-    setSidebarOpen(false); // close drawer after navigating on mobile
+    onNavigate(id);
+    setSidebarOpen(false);
   }
 
   return (
@@ -205,7 +208,7 @@ export default function DashboardOverview({
             )}
             <div className="sidebar__brand-text">
               <p className="sidebar__title">RECon Admin</p>
-              <p className="sidebar__subtitle">Smart Bin Network</p>
+              <p className="sidebar__subtitle">Smart Bin</p>
             </div>
           </div>
           <button
@@ -223,9 +226,9 @@ export default function DashboardOverview({
             <button
               key={item.id}
               type="button"
-              className={`sidebar__nav-item ${activeNav === item.id ? 'sidebar__nav-item--active' : ''}`}
+              className={`sidebar__nav-item ${item.id === 'dashboard' ? 'sidebar__nav-item--active' : ''}`}
               onClick={() => handleNavClick(item.id)}
-              aria-current={activeNav === item.id ? 'page' : undefined}
+              aria-current={item.id === 'dashboard' ? 'page' : undefined}
             >
               <Icon name={item.icon} size={18} />
               <span>{item.label}</span>
@@ -263,7 +266,7 @@ export default function DashboardOverview({
             >
               <Icon name="menu" size={20} />
             </button>
-            <h1 className="topbar__title">Real-time Overview</h1>
+            <h1 className="topbar__title">System Overview</h1>
           </div>
           <div className="topbar__actions">
             <div className="search">
@@ -277,47 +280,43 @@ export default function DashboardOverview({
                 aria-label="Search logs"
               />
             </div>
-            <button type="button" className="icon-button" aria-label="Notifications">
-              <Icon name="bell" size={18} />
-              <span className="icon-button__dot" aria-hidden="true" />
-            </button>
-            <button type="button" className="icon-button" aria-label="Account">
-              <Icon name="user" size={18} />
-            </button>
+            <button type="button" className="button-secondary" onClick={refresh} disabled={busy}>Refresh</button>
           </div>
         </header>
 
         <main className="content">
           <div className="status-pill">
             <span className="status-pill__dot" aria-hidden="true" />
-            <span className="status-pill__label">System Status: Live</span>
+            <span className="status-pill__label">{error ? 'Connection issue' : busy ? 'Refreshing' : 'Connected to Django'}</span>
             <span className="status-pill__divider" aria-hidden="true" />
-            <span className="status-pill__updated">Last updated: {lastUpdated}</span>
+            <span className="status-pill__updated">{BIN_LOCATION}</span>
           </div>
 
+          <LoadStatus loading={busy} error={error}
+            empty={bins.rows && !bin ? `Configured bin ${BIN_CODE} was not found in Django.` : ''} />
           <section className="stats" aria-label="Key metrics">
             <div className="stat-card stat-card--featured">
               <div className="stat-card--featured__top">
                 <div className="stat-card--featured__icon" aria-hidden="true">
                   <Icon name="bin" size={20} />
                 </div>
-                <span className="badge badge--neutral">{BIN_FILL.comparison}</span>
+                <span className="badge badge--neutral">{bin?.status ?? '—'}</span>
               </div>
-              <h2 className="stat-card__label stat-card__label--display">Bin Fill Level</h2>
+              <h2 className="stat-card__label stat-card__label--display">Recorded Fill Level</h2>
               <div className="fill-row">
                 <p className="fill-value">
-                  <span className="fill-value__number">{BIN_FILL.percent}</span>
-                  <span className="fill-value__unit">%</span>
+                  <span className="fill-value__number">{bin ? Number(bin.fill_level) : "—"}</span>
+                  {bin && <span className="fill-value__unit">%</span>}
                 </p>
-                <p className="fill-capacity">Capacity: {BIN_FILL.used}L / {BIN_FILL.total}L</p>
+                <p className="fill-capacity">{bin ? `${bin.cumulative_waste_grams} g collected` : 'Awaiting bin data'}</p>
               </div>
               <div className="progress-track">
-                <div className="progress-fill" style={{ width: `${BIN_FILL.percent}%` }} />
+                <div className="progress-fill" style={{ width: `${bin ? Math.min(100, Math.max(0, Number(bin.fill_level))) : 0}%` }} />
               </div>
             </div>
 
             <div className="stat-grid">
-              {STAT_CARDS.map((stat) => (
+              {stats.map((stat) => (
                 <div className="stat-card" key={stat.id}>
                   <div className="stat-card__icon" style={{ background: stat.iconBg, color: stat.iconColor }} aria-hidden="true">
                     <Icon name={stat.icon} size={20} />
@@ -326,7 +325,7 @@ export default function DashboardOverview({
                   <p className="stat-card__value" style={{ color: stat.valueColor }}>{stat.value}</p>
                   {stat.sub && <p className="stat-card__sub" style={{ color: stat.subColor }}>{stat.sub}</p>}
                   {stat.link && (
-                    <button type="button" className="stat-card__link">
+                    <button type="button" className="stat-card__link" onClick={() => handleNavClick(stat.target)}>
                       {stat.link}
                       <Icon name="chevronRight" size={10} viewBox="0 0 12 12" />
                     </button>
@@ -342,7 +341,7 @@ export default function DashboardOverview({
                 <Icon name="document" size={18} />
                 <h2 className="activity__title">Recent Activity</h2>
               </div>
-              <button type="button" className="button-secondary">View All Logs</button>
+              <button type="button" className="button-secondary" onClick={() => handleNavClick("logs")}>View All Logs</button>
             </div>
 
             <div className="activity-card">
@@ -357,10 +356,13 @@ export default function DashboardOverview({
                     </tr>
                   </thead>
                   <tbody>
-                    {ACTIVITY_LOG.map((entry, i) => {
+                    {!activity.length && <tr><td colSpan={4}>
+                      {busy ? 'Loading deposits…' : error ? 'Activity unavailable.' : 'No matching deposits.'}
+                    </td></tr>}
+                    {activity.map((entry) => {
                       const tone = TONE_STYLES[entry.tone];
                       return (
-                        <tr key={i}>
+                        <tr key={entry.id}>
                           <td className="activity-table__time">{entry.time}</td>
                           <td>
                             <div className="activity-table__type">
@@ -388,12 +390,6 @@ export default function DashboardOverview({
                     })}
                   </tbody>
                 </table>
-              </div>
-              <div className="activity-card__footer">
-                <button type="button" className="load-more">
-                  Load More Activity
-                  <Icon name="chevronDown" size={10} viewBox="0 0 12 12" />
-                </button>
               </div>
             </div>
           </section>

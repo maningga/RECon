@@ -1,4 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { downloadFile, formatDate, staffWrite } from '../api';
+import { useApiList } from '../hooks';
+import { LoadStatus } from './Records';
 import './SystemSettings.css';
 
 /* ===== Icons ===== */
@@ -91,10 +94,126 @@ const NAV_ITEMS = [
   { id: 'settings', label: 'Settings', icon: 'gear' },
 ];
 
-const EXPIRY_OPTIONS = ['6 Hours', '12 Hours', '24 Hours', '48 Hours', '72 Hours'];
-
 function getInitials(name) {
   return name.split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase();
+}
+
+const fields = [
+  ['tier_one_max_grams', 'First tier ends at (g)', '0.01'],
+  ['tier_one_multiplier', 'First tier minutes per gram', '0.01'],
+  ['tier_two_max_grams', 'Second tier ends at (g)', '0.01'],
+  ['tier_two_base_minutes', 'Second tier base minutes', '1'],
+  ['tier_two_multiplier', 'Second tier minutes per additional gram', '0.01'],
+  ['maximum_minutes_per_transaction', 'Maximum minutes per deposit', '1'],
+];
+
+function SettingsForm({ saved, onSaved }) {
+  const [form, setForm] = useState(() => Object.fromEntries(fields.map(([key]) => [key, saved[key]])));
+  const [weight, setWeight] = useState('');
+  const [preview, setPreview] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+
+  async function save(event) {
+    event.preventDefault();
+    setNotice('');
+    setError('');
+    if (Number(form.tier_one_max_grams) <= Number(saved.minimum_deposit_grams)
+        || Number(form.tier_two_max_grams) <= Number(form.tier_one_max_grams)
+        || Number(form.tier_two_max_grams) >= 300) {
+      setError('Tier boundaries must increase from the minimum and stay below 300 g.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await staffWrite(`settings/${saved.id}/`, 'PATCH', form);
+      setPreview(null);
+      setNotice('Reward settings saved.');
+      onSaved();
+    } catch (problem) {
+      setError(problem.message);
+    } finally { setBusy(false); }
+  }
+
+  async function previewReward(event) {
+    event.preventDefault();
+    setError('');
+    setBusy(true);
+    try { setPreview(await staffWrite('deposits/preview/', 'POST', { weight_grams: weight })); }
+    catch (problem) { setPreview(null); setError(problem.message); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <>
+      <div className="settings-body">
+        <div className="settings-card">
+          <div className="settings-card__header">
+            <div className="settings-card__icon-wrap"><Icon name="wifi" size={20} /></div>
+            <h2 className="settings-card__title">WiFi Conversion Formula</h2>
+          </div>
+          <form onSubmit={save}>
+            <div className="settings-fields">
+              {fields.map(([key, label, step]) => (
+                <div className="field-group" key={key}>
+                  <label className="field-group__label" htmlFor={key}>{label}</label>
+                  <div className="field-group__input-row">
+                    <input id={key} className="field-group__input" type="number" required min="0" step={step}
+                      value={form[key]} onChange={(event) => setForm({ ...form, [key]: event.target.value })} />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="settings-card__actions">
+              <button className="btn-primary" disabled={busy}>Save Formula</button>
+            </div>
+          </form>
+          <form className="formula-preview" onSubmit={previewReward}>
+            <div className="formula-preview__header">
+              <p className="formula-preview__label">Preview saved formula</p>
+            </div>
+            <div className="recon-form-controls">
+              <label htmlFor="preview-weight">Weight (g)</label>
+              <input id="preview-weight" className="field-group__input" type="number" min="0" step="0.01"
+                required value={weight} onChange={(e) => { setWeight(e.target.value); setPreview(null); }} />
+              <button className="btn-outline" disabled={busy}>Calculate reward</button>
+            </div>
+            {preview && <p className="formula-preview__result" role="status">
+              {preview.weight_grams} g · {preview.status.replaceAll('_', ' ')} · <strong className="formula-preview__highlight">{preview.minutes_earned} minutes</strong>
+            </p>}
+          </form>
+        </div>
+        <section className="settings-card settings-card--slim">
+          <p className="settings-card__overline">Operations</p>
+          <div className="settings-fields">
+            <div className="field-group">
+              <p className="field-group__label">Minimum deposit</p>
+              <p>{Number(saved.minimum_deposit_grams)} g</p>
+            </div>
+            <div className="field-group">
+              <p className="field-group__label">Arduino cutoff</p>
+              <p>300 g</p>
+            </div>
+          </div>
+        </section>
+      </div>
+      <div className="status-bar">
+        <div className="status-bar__sync">
+          <span className="status-bar__sync-label">Last formula update:</span>
+          <span className="status-bar__sync-value">{formatDate(saved.updated_at)}</span>
+        </div>
+        <button type="button" className="btn-outline" onClick={() =>
+          downloadFile('recon-settings.json', JSON.stringify(saved, null, 2), 'application/json')}>
+          <Icon name="download" size={16} /> Export Config
+        </button>
+      </div>
+      {notice && <div className="toast" role="status" aria-live="polite">
+        <Icon name="check" size={18} /> {notice}
+      </div>}
+      {error && <p className="recon-notice" role="alert">{error}</p>}
+    </>
+  );
 }
 
 export default function SystemSettings({
@@ -105,59 +224,11 @@ export default function SystemSettings({
   onSignOut,
   onNavigate,
 }) {
-  const [activeNav, setActiveNav] = useState('settings');
-  const [search, setSearch] = useState('');
-
-  // Formula fields
-  const [multiplier, setMultiplier] = useState('12');
-  const [sessionLimit, setSessionLimit] = useState('3');
-
-  // Operations fields
-  const [sessionExpiry, setSessionExpiry] = useState('24 Hours');
-  const [minThreshold, setMinThreshold] = useState('5');
-
-  // UI state
-  const [showToast, setShowToast] = useState(false);
-  const [lastSync, setLastSync] = useState('2 mins ago');
-
-  // Live preview — recomputes whenever multiplier changes
-  const previewGrams = 50;
-  const previewMinutes = Number(multiplier) * previewGrams || 0;
-
-  function handleNavClick(id) {
-    setActiveNav(id);
-    onNavigate?.(id);
-  }
-
-  function handleSaveFormula() {
-    setLastSync('just now');
-    setShowToast(true);
-  }
-
-  function handleExportConfig() {
-    console.log('Exporting config...');
-  }
-
-  function handleFactoryReset() {
-    if (window.confirm('Reset all settings to factory defaults? This cannot be undone.')) {
-      setMultiplier('12');
-      setSessionLimit('3');
-      setSessionExpiry('24 Hours');
-      setMinThreshold('5');
-      setLastSync('just now');
-      setShowToast(true);
-    }
-  }
-
-  // Auto-hide toast after 3s
-  useEffect(() => {
-    if (!showToast) return;
-    const timer = setTimeout(() => setShowToast(false), 3000);
-    return () => clearTimeout(timer);
-  }, [showToast]);
+  const data = useApiList('settings/');
+  const settings = data.rows?.[0];
 
   return (
-    <div className="dashboard">
+    <div className="dashboard recon-admin-page">
       {/* ===== Sidebar ===== */}
       <aside className="sidebar">
         <div className="sidebar__top">
@@ -171,7 +242,7 @@ export default function SystemSettings({
             )}
             <div className="sidebar__brand-text">
               <p className="sidebar__title">RECon Admin</p>
-              <p className="sidebar__subtitle">Smart Bin Network</p>
+              <p className="sidebar__subtitle">Smart Bin</p>
             </div>
           </div>
         </div>
@@ -181,9 +252,9 @@ export default function SystemSettings({
             <button
               key={item.id}
               type="button"
-              className={`sidebar__nav-item ${activeNav === item.id ? 'sidebar__nav-item--active' : ''}`}
-              onClick={() => handleNavClick(item.id)}
-              aria-current={activeNav === item.id ? 'page' : undefined}
+              className={`sidebar__nav-item ${item.id === 'settings' ? 'sidebar__nav-item--active' : ''}`}
+              onClick={() => onNavigate(item.id)}
+              aria-current={item.id === 'settings' ? 'page' : undefined}
             >
               <Icon name={item.icon} size={18} />
               <span>{item.label}</span>
@@ -220,189 +291,21 @@ export default function SystemSettings({
             <span className="topbar__breadcrumb-page">Global System Settings</span>
           </div>
           <div className="topbar__actions">
-            <div className="search">
-              <Icon name="search" size={16} className="search__icon" />
-              <input
-                type="search"
-                className="search__input"
-                placeholder="Search settings..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                aria-label="Search settings"
-              />
-            </div>
-            <button type="button" className="icon-button" aria-label="Notifications">
-              <Icon name="bell" size={18} />
-            </button>
-            <button type="button" className="icon-button" aria-label="Account">
-              <Icon name="user" size={18} />
-            </button>
+            <button type="button" className="button-secondary" onClick={data.refresh} disabled={data.loading}>Refresh</button>
           </div>
         </header>
 
         <main className="content">
-          {/* Page heading */}
           <div className="settings-heading">
             <h1 className="settings-heading__title">System Configuration</h1>
-            <p className="settings-heading__desc">
-              Manage the core logic of the RECon recycling ecosystem, including reward conversion
-              rates, hardware thresholds, and administrative access.
-            </p>
+            <p className="settings-heading__desc">Manage the WiFi reward formula for the ICT Building bin.</p>
           </div>
-
-          <div className="settings-body">
-            {/* ===== WiFi Conversion Formula card ===== */}
-            <div className="settings-card">
-              <div className="settings-card__header">
-                <div className="settings-card__icon-wrap">
-                  <Icon name="wifi" size={20} />
-                </div>
-                <h2 className="settings-card__title">WiFi Conversion Formula</h2>
-              </div>
-
-              <div className="settings-fields">
-                {/* Multiplier */}
-                <div className="field-group">
-                  <label className="field-group__label" htmlFor="multiplier">
-                    Conversion Multiplier (mins/g)
-                  </label>
-                  <div className="field-group__input-row">
-                    <input
-                      id="multiplier"
-                      type="number"
-                      min="1"
-                      className="field-group__input"
-                      value={multiplier}
-                      onChange={(e) => setMultiplier(e.target.value)}
-                    />
-                    <span className="field-group__unit">min/g</span>
-                  </div>
-                  <p className="field-group__hint">
-                    Minutes of WiFi granted per gram of plastic deposited.
-                  </p>
-                </div>
-
-                {/* Session limit */}
-                <div className="field-group">
-                  <label className="field-group__label" htmlFor="session-limit">
-                    Daily Session Limit
-                  </label>
-                  <div className="field-group__input-row">
-                    <input
-                      id="session-limit"
-                      type="number"
-                      min="1"
-                      className="field-group__input"
-                      value={sessionLimit}
-                      onChange={(e) => setSessionLimit(e.target.value)}
-                    />
-                    <span className="field-group__unit">sessions</span>
-                  </div>
-                  <p className="field-group__hint">
-                    Maximum number of unique session codes per user per day.
-                  </p>
-                </div>
-
-                {/* Live preview */}
-                <div className="formula-preview">
-                  <div className="formula-preview__header">
-                    <span className="formula-preview__label">Formula Preview:</span>
-                    <span className="formula-preview__badge">LIVE PREVIEW</span>
-                  </div>
-                  <p className="formula-preview__result">
-                    <span>{previewGrams}g Plastic = </span>
-                    <span className="formula-preview__highlight">{previewMinutes} Minutes</span>
-                    <span> WiFi</span>
-                  </p>
-                </div>
-              </div>
-
-              <div className="settings-card__actions">
-                <button type="button" className="btn-primary" onClick={handleSaveFormula}>
-                  Save Formula
-                </button>
-              </div>
-            </div>
-
-            {/* ===== Operations card ===== */}
-            <div className="settings-card settings-card--slim">
-              <p className="settings-card__overline">Operations</p>
-
-              <div className="settings-fields">
-                {/* Session expiry */}
-                <div className="field-group">
-                  <label className="field-group__label" htmlFor="session-expiry">
-                    Session Expiry
-                  </label>
-                  <div className="field-group__select-wrap">
-                    <select
-                      id="session-expiry"
-                      className="field-group__select"
-                      value={sessionExpiry}
-                      onChange={(e) => setSessionExpiry(e.target.value)}
-                    >
-                      {EXPIRY_OPTIONS.map((opt) => (
-                        <option key={opt}>{opt}</option>
-                      ))}
-                    </select>
-                    <Icon name="chevronDown" size={16} className="field-group__select-icon" />
-                  </div>
-                </div>
-
-                {/* Min deposit threshold */}
-                <div className="field-group">
-                  <label className="field-group__label" htmlFor="min-threshold">
-                    Minimum Deposit Threshold
-                  </label>
-                  <div className="field-group__input-row">
-                    <input
-                      id="min-threshold"
-                      type="number"
-                      min="1"
-                      className="field-group__input"
-                      value={minThreshold}
-                      onChange={(e) => setMinThreshold(e.target.value)}
-                    />
-                    <span className="field-group__unit field-group__unit--muted">grams</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* ===== Status footer bar ===== */}
-          <div className="status-bar">
-            <div className="status-bar__left">
-              <div className="status-bar__online">
-                <span className="status-bar__dot" aria-hidden="true" />
-                <span>System Online</span>
-              </div>
-              <div className="status-bar__divider" aria-hidden="true" />
-              <div className="status-bar__sync">
-                <span className="status-bar__sync-label">Last Formula Sync:</span>
-                <span className="status-bar__sync-value">{lastSync}</span>
-              </div>
-            </div>
-            <div className="status-bar__right">
-              <button type="button" className="btn-outline" onClick={handleExportConfig}>
-                <Icon name="download" size={16} />
-                Export Config
-              </button>
-              <button type="button" className="btn-danger" onClick={handleFactoryReset}>
-                Factory Reset
-              </button>
-            </div>
-          </div>
+          <LoadStatus loading={data.loading} error={data.error}
+            empty={data.rows && !settings ? 'Create one System Setting in Django admin to configure rewards.' : ''} />
+          {settings && <SettingsForm key={settings.id} saved={settings} onSaved={data.refresh} />}
         </main>
       </div>
 
-      {/* ===== Toast ===== */}
-      {showToast && (
-        <div className="toast" role="status" aria-live="polite">
-          <Icon name="check" size={18} />
-          Settings updated successfully!
-        </div>
-      )}
     </div>
   );
 }

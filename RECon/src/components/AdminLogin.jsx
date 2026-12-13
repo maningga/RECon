@@ -30,20 +30,7 @@ const ArrowIcon = () => (
   </svg>
 );
 
-// Swap this out for your real auth call.
-async function loginRequest(username, password) {
-  return new Promise((resolve, reject) => {
-    setTimeout(() => {
-      if (password.length < 4) {
-        reject(new Error('Incorrect username or password.'));
-      } else {
-        resolve({ username });
-      }
-    }, 700);
-  });
-}
-
-export default function AdminLogin({ onLoginSuccess }) {
+export default function AdminLogin({ signIn, connectionError, checking }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -62,8 +49,7 @@ export default function AdminLogin({ onLoginSuccess }) {
 
     setLoading(true);
     try {
-      const result = await loginRequest(username.trim(), password);
-      onLoginSuccess?.(result, remember);
+      await signIn(username.trim(), password, remember);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -148,30 +134,20 @@ export default function AdminLogin({ onLoginSuccess }) {
                 <span className="checkbox__box" aria-hidden="true" />
                 <span className="checkbox__label">Remember device</span>
               </label>
-              <a className="link" href="#forgot">Forgot?</a>
             </div>
 
-            {error && (
-              <p className="form__error" role="alert">{error}</p>
+            {(error || connectionError) && (
+              <p className="form__error" role="alert">{error || connectionError}</p>
             )}
 
-            <button className="submit" type="submit" disabled={loading}>
+            <button className="submit" type="submit" disabled={loading || checking}>
               <span className="submit__label">{loading ? 'Signing in…' : 'Login'}</span>
               {!loading && <ArrowIcon />}
             </button>
           </form>
         </section>
 
-        <footer className="footer">
-          <div className="status">
-            <span className="status__dot" aria-hidden="true" />
-            <span>Server Online</span>
-          </div>
-          <p className="footer__note">
-            Authorized personnel only. All access and<br />
-            modifications are logged via the secure audit trail.
-          </p>
-        </footer>
+
       </main>
     </div>
   );

@@ -1,4 +1,7 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
+import { BIN_CODE, exportCsv, formatDate, localDay } from '../api';
+import { useApiList } from '../hooks';
+import { LoadStatus, Pagination } from './Records';
 import './DepositLogs.css';
 
 /* ===== Icons — same set as DashboardOverview, plus a few new ones for this page ===== */
@@ -118,18 +121,9 @@ const EARNED_COLOR = {
   invalid: '#BA1A1A',
 };
 
-const DEPOSIT_LOGS = [
-  { id: '#DEP-94281', timestamp: 'Oct 24, 2023 · 14:32:05', binId: 'BIN-CENTRAL-01', weight: '450.2g', status: 'valid', minEarned: '+15.0' },
-  { id: '#DEP-94280', timestamp: 'Oct 24, 2023 · 14:28:11', binId: 'BIN-NORTH-09', weight: '12.5g', status: 'too_light', minEarned: '0.0' },
-  { id: '#DEP-94279', timestamp: 'Oct 24, 2023 · 14:15:56', binId: 'BIN-SOUTH-04', weight: '890.1g', status: 'invalid', minEarned: '0.0' },
-  { id: '#DEP-94278', timestamp: 'Oct 24, 2023 · 14:02:40', binId: 'BIN-CENTRAL-01', weight: '1,240.5g', status: 'valid', minEarned: '+45.2' },
-  { id: '#DEP-94277', timestamp: 'Oct 24, 2023 · 13:58:12', binId: 'BIN-NORTH-09', weight: '210.8g', status: 'valid', minEarned: '+7.0' },
+const STATUS_OPTIONS = [
+  ['', 'All Statuses'], ['VALID', 'Valid'], ['TOO_LIGHT', 'Too Light'], ['INVALID', 'Invalid'],
 ];
-
-const BIN_OPTIONS = ['All Bins', 'BIN-CENTRAL-01', 'BIN-NORTH-09', 'BIN-SOUTH-04'];
-const STATUS_OPTIONS = ['All Statuses', 'Valid', 'Too Light', 'Invalid'];
-
-const TOTAL_ENTRIES = 12482;
 const PAGE_SIZE = 5;
 
 function getInitials(name) {
@@ -144,30 +138,34 @@ export default function DepositLogs({
   onSignOut,
   onNavigate,
 }) {
-  const [activeNav, setActiveNav] = useState('logs');
+  const data = useApiList('deposits/');
   const [search, setSearch] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
-  const [statusFilter, setStatusFilter] = useState('All Statuses');
-  const [binFilter, setBinFilter] = useState('All Bins');
+  const [statusFilter, setStatusFilter] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
+  const [openId, setOpenId] = useState(null);
 
-  function handleNavClick(id) {
-    setActiveNav(id);
-    onNavigate?.(id);
-  }
+  const query = search.trim().toLowerCase();
+  const filtered = (data.rows ?? []).filter((deposit) => {
+    const day = localDay(deposit.created_at);
+    return deposit.bin_code === BIN_CODE
+      && (!statusFilter || statusFilter === deposit.status)
+      && (!query || deposit.deposit_code.toLowerCase().includes(query) || deposit.bin_code.toLowerCase().includes(query))
+      && (!dateFrom || day >= dateFrom) && (!dateTo || day <= dateTo);
+  });
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const page = Math.min(currentPage, totalPages);
+  const visible = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   function handleExport() {
-    // Hook this up to your real export/CSV logic
-    console.log('Exporting deposit logs to CSV...', { dateFrom, dateTo, statusFilter, binFilter });
+    exportCsv('recon-deposits.csv', ['Deposit ID', 'Timestamp', 'Bin ID', 'Weight (g)', 'Status', 'Minutes earned'],
+      filtered.map((deposit) => [deposit.deposit_code, deposit.created_at, deposit.bin_code,
+        deposit.weight_grams, deposit.status, deposit.minutes_earned]));
   }
 
-  const totalPages = Math.ceil(TOTAL_ENTRIES / PAGE_SIZE);
-  const startEntry = (currentPage - 1) * PAGE_SIZE + 1;
-  const endEntry = Math.min(currentPage * PAGE_SIZE, TOTAL_ENTRIES);
-
   return (
-    <div className="dashboard">
+    <div className="dashboard recon-admin-page">
       <aside className="sidebar">
         <div className="sidebar__top">
           <div className="sidebar__brand">
@@ -180,7 +178,7 @@ export default function DepositLogs({
             )}
             <div className="sidebar__brand-text">
               <p className="sidebar__title">RECon Admin</p>
-              <p className="sidebar__subtitle">Smart Bin Network</p>
+              <p className="sidebar__subtitle">Smart Bin</p>
             </div>
           </div>
         </div>
@@ -190,9 +188,9 @@ export default function DepositLogs({
             <button
               key={item.id}
               type="button"
-              className={`sidebar__nav-item ${activeNav === item.id ? 'sidebar__nav-item--active' : ''}`}
-              onClick={() => handleNavClick(item.id)}
-              aria-current={activeNav === item.id ? 'page' : undefined}
+              className={`sidebar__nav-item ${item.id === 'logs' ? 'sidebar__nav-item--active' : ''}`}
+              onClick={() => onNavigate(item.id)}
+              aria-current={item.id === 'logs' ? 'page' : undefined}
             >
               <Icon name={item.icon} size={18} />
               <span>{item.label}</span>
@@ -230,16 +228,11 @@ export default function DepositLogs({
                 className="search__input"
                 placeholder="Search records..."
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => { setSearch(e.target.value); setCurrentPage(1); }}
                 aria-label="Search records"
               />
             </div>
-            <button type="button" className="icon-button" aria-label="Notifications">
-              <Icon name="bell" size={18} />
-            </button>
-            <button type="button" className="icon-button" aria-label="Account">
-              <Icon name="user" size={18} />
-            </button>
+            <button type="button" className="button-secondary" onClick={data.refresh} disabled={data.loading}>Refresh</button>
           </div>
         </header>
 
@@ -255,16 +248,16 @@ export default function DepositLogs({
                   type="date"
                   className="filter__input"
                   value={dateFrom}
-                  onChange={(e) => setDateFrom(e.target.value)}
-                  aria-label="From date"
+                  onChange={(e) => { setDateFrom(e.target.value); setCurrentPage(1); }}
+                  aria-label="From date" max={dateTo || undefined}
                 />
                 <span className="filter__to">to</span>
                 <input
                   type="date"
                   className="filter__input"
                   value={dateTo}
-                  onChange={(e) => setDateTo(e.target.value)}
-                  aria-label="To date"
+                  onChange={(e) => { setDateTo(e.target.value); setCurrentPage(1); }}
+                  aria-label="To date" min={dateFrom || undefined}
                 />
               </div>
             </div>
@@ -278,10 +271,10 @@ export default function DepositLogs({
                   id="status-filter"
                   className="filter__select"
                   value={statusFilter}
-                  onChange={(e) => setStatusFilter(e.target.value)}
+                  onChange={(e) => { setStatusFilter(e.target.value); setCurrentPage(1); }}
                 >
-                  {STATUS_OPTIONS.map((opt) => (
-                    <option key={opt} value={opt}>{opt}</option>
+                  {STATUS_OPTIONS.map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
                   ))}
                 </select>
                 <Icon name="chevronDown" size={12} className="filter__select-icon" />
@@ -289,31 +282,18 @@ export default function DepositLogs({
             </div>
 
             <div className="filter">
-              <label className="filter__label" htmlFor="bin-filter">
-                Bin ID
-              </label>
-              <div className="filter__select-wrap">
-                <select
-                  id="bin-filter"
-                  className="filter__select"
-                  value={binFilter}
-                  onChange={(e) => setBinFilter(e.target.value)}
-                >
-                  {BIN_OPTIONS.map((opt) => (
-                    <option key={opt} value={opt}>{opt}</option>
-                  ))}
-                </select>
-                <Icon name="chevronDown" size={12} className="filter__select-icon" />
-              </div>
+              <span className="filter__label">Bin ID</span>
+              <span className="filter__select">{BIN_CODE}</span>
             </div>
 
-            <button type="button" className="export-button" onClick={handleExport}>
+            <button type="button" className="export-button" onClick={handleExport} disabled={!filtered.length}>
               <Icon name="download" size={16} />
               Export to CSV
             </button>
           </section>
 
-          <section className="logs-card" aria-label="Deposit log entries">
+          <LoadStatus loading={data.loading} error={data.error} />
+          {data.rows && <section className="logs-card" aria-label="Deposit log entries">
             <div className="logs-table-wrap">
               <table className="logs-table">
                 <thead>
@@ -328,14 +308,16 @@ export default function DepositLogs({
                   </tr>
                 </thead>
                 <tbody>
-                  {DEPOSIT_LOGS.map((entry) => {
-                    const tone = STATUS_STYLES[entry.status];
+                  {!visible.length && <tr><td colSpan={7}>No matching deposits.</td></tr>}
+                  {visible.map((entry) => {
+                    const status = entry.status.toLowerCase();
+                    const tone = STATUS_STYLES[status];
                     return (
-                      <tr key={entry.id}>
-                        <td className="logs-table__id">{entry.id}</td>
-                        <td className="logs-table__timestamp">{entry.timestamp}</td>
-                        <td>{entry.binId}</td>
-                        <td className="logs-table__numeric logs-table__weight">{entry.weight}</td>
+                      <Fragment key={entry.id}><tr>
+                        <td className="logs-table__id recon-log-id">{entry.deposit_code}</td>
+                        <td className="logs-table__timestamp">{formatDate(entry.created_at)}</td>
+                        <td>{entry.bin_code}</td>
+                        <td className="logs-table__numeric logs-table__weight">{entry.weight_grams}</td>
                         <td>
                           <span className="badge" style={{ background: tone.bg, color: tone.color }}>
                             <span className="badge__dot" style={{ background: tone.dotColor }} />
@@ -344,58 +326,28 @@ export default function DepositLogs({
                         </td>
                         <td
                           className="logs-table__numeric logs-table__earned"
-                          style={{ color: EARNED_COLOR[entry.status] }}
+                          style={{ color: EARNED_COLOR[status] }}
                         >
-                          {entry.minEarned}
+                          {entry.minutes_earned}
                         </td>
                         <td className="logs-table__center">
-                          <button type="button" className="row-action" aria-label={`View details for ${entry.id}`}>
+                          <button type="button" className="row-action" aria-label={`View details for ${entry.deposit_code}`} aria-expanded={openId === entry.id}
+                            onClick={() => setOpenId(openId === entry.id ? null : entry.id)}>
                             <Icon name="eye" size={18} viewBox="0 0 18 17" />
                           </button>
                         </td>
                       </tr>
+                      {openId === entry.id && <tr className="recon-row-details"><td colSpan={7}>
+                        {entry.deposit_code} · {entry.bin_code} · {entry.weight_grams} g · {tone.label} · {entry.minutes_earned} minutes
+                      </td></tr>}</Fragment>
                     );
                   })}
                 </tbody>
               </table>
             </div>
 
-            <div className="logs-card__footer">
-              <p className="logs-card__count">
-                Showing {startEntry} to {endEntry} of {TOTAL_ENTRIES.toLocaleString()} entries
-              </p>
-              <div className="pagination">
-                <button
-                  type="button"
-                  className="pagination__arrow"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
-                  aria-label="Previous page"
-                >
-                  <Icon name="chevronLeft" size={12} viewBox="0 0 12 12" />
-                </button>
-                {[1, 2, 3].map((page) => (
-                  <button
-                    key={page}
-                    type="button"
-                    className={`pagination__page ${currentPage === page ? 'pagination__page--active' : ''}`}
-                    onClick={() => setCurrentPage(page)}
-                  >
-                    {page}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className="pagination__arrow"
-                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={currentPage === totalPages}
-                  aria-label="Next page"
-                >
-                  <Icon name="chevronRight" size={12} viewBox="0 0 12 12" />
-                </button>
-              </div>
-            </div>
-          </section>
+            <Pagination page={page} pages={totalPages} count={filtered.length} pageSize={PAGE_SIZE} setPage={setCurrentPage} />
+          </section>}
         </main>
       </div>
     </div>
