@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import './AdminLogin.css';
-import logo from '../assets/RECon-Logo.png';
+import logo from '../assets/REConLogo.png';
 
 const EyeIcon = ({ closed }) => (
   <svg viewBox="0 0 22 15" width="22" height="15" fill="none" aria-hidden="true">

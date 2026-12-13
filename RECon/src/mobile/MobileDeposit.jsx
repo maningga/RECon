@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, FileText, Wifi } from 'lucide-react';
 import MobileNav from './MobileNav';
 import HowToDeposit from './HowToDeposit';
-import logo from '../assets/RECon-Logo.png'; // check the exact filename in src/assets
+import logo from '../assets/REConLogo.png';
 import './MobileDeposit.css';
 
 // Mock data for now. Replace with the real deposit result from the API later.

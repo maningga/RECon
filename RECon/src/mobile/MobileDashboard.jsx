@@ -2,7 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import { Wifi, ChevronRight, CircleHelp, MapPin, Leaf } from 'lucide-react';
 import MobileNav from './MobileNav';
 import './MobileDashboard.css';
-import logo from '../assets/RECon-Logo.png'; // check the exact filename in src/assets
+import logo from '../assets/REConLogo.png';
 
 const LOGO = logo;
 const LOGO_SMALL = logo;
