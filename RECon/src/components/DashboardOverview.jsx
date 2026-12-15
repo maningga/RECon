@@ -127,7 +127,7 @@ export default function DashboardOverview({
   onSignOut,
   onNavigate,
 }) {
-  const bins = useApiList('bins/');
+  const bins = useApiList('bins/', 5000);
   const deposits = useApiList('deposits/');
   const sessions = useApiList('wifi-sessions/');
   const [search, setSearch] = useState('');
@@ -305,14 +305,17 @@ export default function DashboardOverview({
               <h2 className="stat-card__label stat-card__label--display">Recorded Fill Level</h2>
               <div className="fill-row">
                 <p className="fill-value">
-                  <span className="fill-value__number">{bin ? Number(bin.fill_level) : "—"}</span>
-                  {bin && <span className="fill-value__unit">%</span>}
+                  <span className="fill-value__number">{bin?.fill_updated_at ? Number(bin.fill_level) : "—"}</span>
+                  {bin?.fill_updated_at && <span className="fill-value__unit">%</span>}
                 </p>
                 <p className="fill-capacity">{bin ? `${bin.cumulative_waste_grams} g collected` : 'Awaiting bin data'}</p>
               </div>
               <div className="progress-track">
                 <div className="progress-fill" style={{ width: `${bin ? Math.min(100, Math.max(0, Number(bin.fill_level))) : 0}%` }} />
               </div>
+              <p className="fill-capacity">
+                {bin?.fill_updated_at ? `Last sensor reading ${formatDate(bin.fill_updated_at)}` : 'Waiting for a sensor reading'}
+              </p>
             </div>
 
             <div className="stat-grid">

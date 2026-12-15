@@ -536,3 +536,33 @@
 .bin-card__details-link:hover {
   text-decoration: underline;
 }
+.recon-bin-layout { max-width: 1000px; }
+.recon-bin-layout .bin-card { border: 1px solid #e2dfcc; outline: none; background: #f8f3e6; }
+.recon-bin-layout .recon-bin-illustration {
+  width: clamp(110px, 17vw, 180px);
+  height: clamp(110px, 17vw, 180px);
+  background: radial-gradient(circle at 35% 25%, #f3f8e4, #dfe8cd);
+  border: 1px solid #dae1c8;
+}
+.recon-bin-layout .bin-card__body { min-width: 0; }
+.recon-bin-layout .bin-card__stats { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 12px; }
+.recon-bin-layout .bin-stat { padding: 15px; border: 1px solid #e2e5d6; background: #fffdf6; }
+.recon-bin-layout .bin-stat + .bin-stat { padding: 15px; }
+.recon-bin-layout .bin-stat__fill-value,
+.recon-bin-layout .bin-stat__cumulative { font-size: clamp(1.1rem, 2.4vw, 1.55rem); }
+.recon-bin-layout .bin-stat__fill { min-width: 0; }
+.recon-bin-layout .bin-stat__track { min-width: 36px; }
+.recon-bin-layout .bin-stat__fill-row { flex-wrap: wrap; }
+.recon-bin-layout .bin-card__footer { flex-wrap: wrap; gap: 12px; }
+.recon-bin-sensor { margin: 0; color: #526049; font-size: .72rem; }
+.recon-bin-layout .recon-bin-empty {
+  padding: 8px 12px;
+  min-height: 40px;
+  border: 1px solid #c8d1b7;
+  border-radius: 9px;
+  background: #eef2e3;
+}
+@media (max-width: 620px) {
+  .recon-bin-layout .bin-card { flex-direction: column; gap: 16px; padding: 16px; }
+  .recon-bin-layout .bin-card__stats { grid-template-columns: 1fr; }
+}

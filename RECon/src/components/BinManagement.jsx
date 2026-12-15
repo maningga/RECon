@@ -122,7 +122,7 @@ export default function BinManagement({
   onSignOut,
   onNavigate,
 }) {
-  const data = useApiList('bins/');
+  const data = useApiList('bins/', 5000);
   const bin = data.rows?.find((item) => item.bin_code === BIN_CODE);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
@@ -218,7 +218,7 @@ export default function BinManagement({
           <LoadStatus loading={data.loading} error={data.error}
             empty={data.rows && !bin ? `Configured bin ${BIN_CODE} was not found in Django.` : ''} />
           {bin && (
-            <section className="bin-list">
+            <section className="bin-list recon-bin-layout">
               <article className="bin-card">
                 <div className="bin-card__image-wrap recon-bin-illustration">
                   <Icon name="bin" size={50} />
@@ -235,14 +235,19 @@ export default function BinManagement({
                     </div>
                   </header>
                   <div className="bin-card__stats">
-                    <div className="bin-stat">
-                      <p className="bin-stat__label">Recorded Fill Level</p>
+                    <div className="bin-stat recon-bin-fill">
+                      <p className="bin-stat__label">Bin fill level</p>
                       <div className="bin-stat__fill-row">
-                        <span className="bin-stat__fill-value">{fillLevel}%</span>
+                        <span className="bin-stat__fill-value">
+                          {bin.fill_updated_at ? `${fillLevel}%` : 'Awaiting sensor'}
+                        </span>
                         <div className="bin-stat__track" aria-hidden>
                           <div className="bin-stat__fill" style={{ width: `${Math.min(100, Math.max(0, fillLevel))}%` }} />
                         </div>
                       </div>
+                      <p className="recon-bin-sensor">
+                        {bin.fill_updated_at ? `Last sensor reading ${formatDate(bin.fill_updated_at)}` : 'Waiting for an ultrasonic reading'}
+                      </p>
                     </div>
                     <div className="bin-stat">
                       <p className="bin-stat__label">Total Recorded Paper</p>
@@ -254,7 +259,7 @@ export default function BinManagement({
                       <Icon name="clock" size={14} />
                       <span>Last emptied: {formatDate(bin.last_emptied_at)}</span>
                     </div>
-                    <button type="button" className="bin-card__details-link" disabled={saving} onClick={markEmptied}>
+                    <button type="button" className="bin-card__details-link recon-bin-empty" disabled={saving} onClick={markEmptied}>
                       Mark emptied <Icon name="chevronRight" size={10} viewBox="0 0 12 12" />
                     </button>
                   </footer>

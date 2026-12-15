@@ -107,95 +107,120 @@ const fields = [
   ['maximum_minutes_per_transaction', 'Maximum minutes per deposit', '1'],
 ];
 
+function tierValues(settings) {
+  return Object.fromEntries(fields.map(([key]) => [key, settings[key]]));
+}
+
 function SettingsForm({ saved, onSaved }) {
-  const [form, setForm] = useState(() => Object.fromEntries(fields.map(([key]) => [key, saved[key]])));
-  const [weight, setWeight] = useState('');
+  const [form, setForm] = useState(() => tierValues(saved));
+  const [rate, setRate] = useState(saved.minutes_per_gram ?? '');
+  const [weight, setWeight] = useState('5.00');
   const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
-  async function save(event) {
-    event.preventDefault();
-    setNotice('');
+  async function saveSettings(endpoint, payload) {
     setError('');
-    if (Number(form.tier_one_max_grams) <= Number(saved.minimum_deposit_grams)
-        || Number(form.tier_two_max_grams) <= Number(form.tier_one_max_grams)
-        || Number(form.tier_two_max_grams) >= 300) {
-      setError('Tier boundaries must increase from the minimum and stay below 300 g.');
-      return;
-    }
+    setNotice('');
     setBusy(true);
     try {
-      await staffWrite(`settings/${saved.id}/`, 'PATCH', form);
+      const result = await staffWrite(endpoint, 'PATCH', payload);
+      setForm(tierValues(result));
+      setRate(result.minutes_per_gram ?? '');
       setPreview(null);
-      setNotice('Reward settings saved.');
+      setNotice('Reward settings saved for new deposits.');
       onSaved();
     } catch (problem) {
       setError(problem.message);
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function saveFlatRate(event) {
+    event.preventDefault();
+    saveSettings(`settings/${saved.id}/reward-rate/`, { minutes_per_gram: rate });
+  }
+
+  function saveTiers(event) {
+    event.preventDefault();
+    if (Number(form.tier_one_max_grams) <= Number(saved.minimum_deposit_grams)
+        || Number(form.tier_two_max_grams) <= Number(form.tier_one_max_grams)
+        || Number(form.tier_two_max_grams) > 300) {
+      setError('Tier boundaries must increase from the minimum and end at or below 300 g.');
+      return;
+    }
+    saveSettings(`settings/${saved.id}/`, form);
   }
 
   async function previewReward(event) {
     event.preventDefault();
     setError('');
     setBusy(true);
-    try { setPreview(await staffWrite('deposits/preview/', 'POST', { weight_grams: weight })); }
-    catch (problem) { setPreview(null); setError(problem.message); }
-    finally { setBusy(false); }
+    try {
+      setPreview(await staffWrite('deposits/preview/', 'POST', { weight_grams: weight }));
+    } catch (problem) {
+      setPreview(null);
+      setError(problem.message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
     <>
-      <div className="settings-body">
+      <div className="settings-body recon-settings-layout">
         <div className="settings-card">
           <div className="settings-card__header">
             <div className="settings-card__icon-wrap"><Icon name="wifi" size={20} /></div>
-            <h2 className="settings-card__title">WiFi Conversion Formula</h2>
+            <h2 className="settings-card__title">Wi-Fi reward rate</h2>
           </div>
-          <form onSubmit={save}>
-            <div className="settings-fields">
-              {fields.map(([key, label, step]) => (
-                <div className="field-group" key={key}>
-                  <label className="field-group__label" htmlFor={key}>{label}</label>
-                  <div className="field-group__input-row">
+          <form className="recon-rate-form" onSubmit={saveFlatRate}>
+            <div>
+              <label className="field-group__label" htmlFor="minutes-per-gram">Minutes per gram</label>
+              <input id="minutes-per-gram" className="field-group__input" type="number" required
+                min="0.01" step="0.01" value={rate} onChange={(event) => setRate(event.target.value)} />
+            </div>
+            <button className="btn-primary" disabled={busy}>Save rate</button>
+          </form>
+          <p className="recon-settings-help">Saving applies a single rate to eligible new deposits. Existing time balances stay as earned.</p>
+          <details className="recon-settings-advanced">
+            <summary>Advanced tier settings</summary>
+            <form onSubmit={saveTiers}>
+              <div className="settings-fields">
+                {fields.map(([key, label, step]) => (
+                  <div className="field-group" key={key}>
+                    <label className="field-group__label" htmlFor={key}>{label}</label>
                     <input id={key} className="field-group__input" type="number" required min="0" step={step}
                       value={form[key]} onChange={(event) => setForm({ ...form, [key]: event.target.value })} />
                   </div>
-                </div>
-              ))}
-            </div>
-            <div className="settings-card__actions">
-              <button className="btn-primary" disabled={busy}>Save Formula</button>
-            </div>
-          </form>
+                ))}
+              </div>
+              <div className="settings-card__actions">
+                <button className="btn-outline" disabled={busy}>Save tiers</button>
+              </div>
+            </form>
+          </details>
+        </div>
+        <section className="settings-card settings-card--slim recon-settings-preview">
+          <h2 className="settings-card__title">Preview a deposit</h2>
           <form className="formula-preview" onSubmit={previewReward}>
-            <div className="formula-preview__header">
-              <p className="formula-preview__label">Preview saved formula</p>
-            </div>
             <div className="recon-form-controls">
               <label htmlFor="preview-weight">Weight (g)</label>
               <input id="preview-weight" className="field-group__input" type="number" min="0" step="0.01"
-                required value={weight} onChange={(e) => { setWeight(e.target.value); setPreview(null); }} />
+                required value={weight} onChange={(event) => { setWeight(event.target.value); setPreview(null); }} />
               <button className="btn-outline" disabled={busy}>Calculate reward</button>
             </div>
             {preview && <p className="formula-preview__result" role="status">
               {preview.weight_grams} g · {preview.status.replaceAll('_', ' ')} · <strong className="formula-preview__highlight">{preview.minutes_earned} minutes</strong>
             </p>}
           </form>
-        </div>
-        <section className="settings-card settings-card--slim">
-          <p className="settings-card__overline">Operations</p>
-          <div className="settings-fields">
-            <div className="field-group">
-              <p className="field-group__label">Minimum deposit</p>
-              <p>{Number(saved.minimum_deposit_grams)} g</p>
-            </div>
-            <div className="field-group">
-              <p className="field-group__label">Arduino cutoff</p>
-              <p>300 g</p>
-            </div>
-          </div>
+          <dl className="recon-settings-summary">
+            <div><dt>Saved rate</dt><dd>{saved.minutes_per_gram == null ? 'Custom tiers' : `${Number(saved.minutes_per_gram)} min/g`}</dd></div>
+            <div><dt>Minimum deposit</dt><dd>{Number(saved.minimum_deposit_grams)} g</dd></div>
+            <div><dt>Reject cutoff</dt><dd>300 g</dd></div>
+          </dl>
         </section>
       </div>
       <div className="status-bar">
@@ -205,7 +230,7 @@ function SettingsForm({ saved, onSaved }) {
         </div>
         <button type="button" className="btn-outline" onClick={() =>
           downloadFile('recon-settings.json', JSON.stringify(saved, null, 2), 'application/json')}>
-          <Icon name="download" size={16} /> Export Config
+          <Icon name="download" size={16} /> Export config
         </button>
       </div>
       {notice && <div className="toast" role="status" aria-live="polite">
